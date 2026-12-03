@@ -829,6 +829,16 @@ function cleanListingHead(html, filename, listingGames, label) {
     out = out.replace(/<h2 class="game-title">/g, '<h3 class="game-title">');
     out = out.replace(/<\/h2>(\s*<\/div>\s*<!--|\s*<\/div>)/g, '</h3>$1');
 
+    // Ensure render-critical assets are always present (a past build
+    // dropped these on listing pages, leaving the site unstyled with
+    // dead search/GOTD — never let that happen again).
+    if (!/rel="stylesheet"/.test(out)) {
+        out = out.replace(/\s*<\/head>/i, '\n    <link rel="stylesheet" href="gamesdesign.min.css">\n</head>');
+    }
+    if (filename === 'index.html' && !/src="script\.js"/.test(out)) {
+        out = out.replace(/\s*<\/head>/i, '\n    <script src="script.js" defer></script>\n</head>');
+    }
+
     return out;
 }
 
