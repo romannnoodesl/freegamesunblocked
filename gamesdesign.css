@@ -219,14 +219,6 @@ h1 {
     text-decoration: underline;
 }
 
-/* ===== Ad slots ===== */
-.ad-slot {
-    max-width: 1000px;
-    margin: 15px auto;
-    min-height: 90px;
-    text-align: center;
-}
-
 /* ===== Game frame (wrapper for iframe/object on game pages) ===== */
 .game-frame {
     width: 100%;

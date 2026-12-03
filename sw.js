@@ -1,10 +1,11 @@
-const CACHE_NAME = 'fgu-v3';
+const CACHE_NAME = 'fgu-v4';
 const PRECACHE_URLS = [
   '/',
   '/gamesdesign.min.css',
   '/script.js',
   '/cookieconsent.js',
   '/data.json',
+  '/api/games.json',
   '/site.webmanifest',
   '/assets/og-image.png',
   '/assets/icon-192.png',
@@ -20,6 +21,9 @@ const PRECACHE_URLS = [
   '/random.html',
   '/papasalley.html',
   '/blog/',
+  '/about.html',
+  '/contact.html',
+  '/info.html',
   '/suggestions.html',
 ];
 

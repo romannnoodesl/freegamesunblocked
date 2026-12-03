@@ -4,6 +4,7 @@
 
 ## Sitemap
 - https://freegamesunblocked.org/sitemap.xml
+- https://freegamesunblocked.org/api/games.json
 
 ## Key pages
 - [Home](https://freegamesunblocked.org/)
@@ -19,16 +20,18 @@
 - [.IO Games](https://freegamesunblocked.org/io.html)
 - [Car Games](https://freegamesunblocked.org/car.html)
 - [Parkour Games](https://freegamesunblocked.org/parkour.html)
+- [About](https://freegamesunblocked.org/about.html)
+- [Contact](https://freegamesunblocked.org/contact.html)
+- [Info](https://freegamesunblocked.org/info.html)
 - [Suggestions](https://freegamesunblocked.org/suggestions.html)
 - [Blog - Best Games & Guides](https://freegamesunblocked.org/blog/)
 
 ## Policies & meta
 - [Privacy Policy](https://freegamesunblocked.org/privacy.html)
 - [404 page](https://freegamesunblocked.org/404.html)
-- [ads.txt](https://freegamesunblocked.org/ads.txt)
 - [humans.txt](https://freegamesunblocked.org/humans.txt)
 - [security.txt](https://freegamesunblocked.org/.well-known/security.txt)
 - [Web App Manifest](https://freegamesunblocked.org/site.webmanifest)
 
 ## About
-Free Games Unblocked is maintained by Jack Malczewski. All games are embedded from their original sources via iframe/object tags; the site itself does not host game binaries. For takedown requests see security.txt.
+Free Games Unblocked is maintained by romannoodles. All games are embedded from their original sources via iframe/object tags; the site itself does not host game binaries. For takedown requests see security.txt.

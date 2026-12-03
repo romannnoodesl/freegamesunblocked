@@ -1,10 +1,6 @@
 let gamesnumber = 0;
 let allGames = [];
 
-const AD_CLIENT = 'ca-pub-9521685727551779';
-// TODO(ads): replace with a real AdSense ad-unit slot ID for the home grid
-const AD_GRID_SLOT = '5555555555';
-
 function getGameOfTheDay(games) {
   const today = new Date();
   const seed = today.getFullYear() + '-' +
@@ -134,37 +130,12 @@ function filterGames(searchTerm) {
   return allGames.filter(game => game.title.toLowerCase().includes(term));
 }
 
-function createAdSlot() {
-  const wrap = document.createElement('div');
-  wrap.className = 'ad-slot ad-grid';
-  const ins = document.createElement('ins');
-  ins.className = 'adsbygoogle';
-  ins.style.display = 'block';
-  ins.setAttribute('data-ad-client', AD_CLIENT);
-  ins.setAttribute('data-ad-slot', AD_GRID_SLOT);
-  ins.setAttribute('data-ad-format', 'auto');
-  ins.setAttribute('data-full-width-responsive', 'true');
-  wrap.appendChild(ins);
-  return wrap;
-}
-
-function pushAd() {
-  try {
-    (window.adsbygoogle = window.adsbygoogle || []).push({});
-  } catch (e) { /* ad blocker or AdSense not loaded */ }
-}
-
 function renderGames(games) {
   const gameContainer = document.getElementById('gameContainer');
   if (!gameContainer) return;
   gameContainer.innerHTML = '';
-  const AD_EVERY = 12;
 
-  games.forEach((game, i) => {
-    if (i > 0 && i % AD_EVERY === 0) {
-      gameContainer.appendChild(createAdSlot());
-      pushAd();
-    }
+  games.forEach((game) => {
 
     const gameElement = document.createElement('div');
     gameElement.classList.add('game');

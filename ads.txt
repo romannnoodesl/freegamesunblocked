@@ -1,6 +1,0 @@
-# ads.txt
-# Authorized digital sellers. See https://iabtechlab.com/ads-txt/
-#
-# Your AdSense publisher ID (Account > Account information).
-#
-google.com, pub-9521685727551779, DIRECT, f08c47fec0942fa0

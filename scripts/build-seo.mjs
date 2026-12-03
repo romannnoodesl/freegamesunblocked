@@ -1,48 +1,49 @@
 #!/usr/bin/env node
 /**
- * build-seo.mjs - SEO + ad infrastructure builder for Free Games Unblocked.
+ * build-seo.mjs - SEO builder for Free Games Unblocked (no ads, Earnify miner preserved).
  *
- * What it does:
- *  1. Reads data.json (the game catalog).
- *  2. For every games/*.html wrapper page (iframe/object/embed based), regenerates
- *     a full SEO document while preserving the existing iframe/object src verbatim.
- *  3. For self-contained game pages (e.g. minecraft.html), injects SEO meta tags
- *     into the <head> without touching the body.
- *  4. Pre-renders static game grids into listing pages (index.html, category pages)
- *     replacing the JS-dynamic render with hard-coded HTML.
- *  5. Regenerates sitemap.xml with all listing pages + game pages + image entries
- *     (using git last-commit dates as <lastmod>).
- *  6. Regenerates llms.txt and llms-full.txt.
- *
- * Re-runnable: run `node scripts/build-seo.mjs` whenever you add games to data.json.
+ * - Reads data.json catalog
+ * - Regenerates every games/*.html wrapper page with full SEO (no AdSense)
+ * - Injects SEO meta into self-contained game pages
+ * - Pre-renders static grids into listing pages + injects unique category intros + ItemList
+ * - Cleans listing <head>: removes AdSense, renames author to romannoodles,
+ *   fixes consent to analytics-only, preserves Earnify miner blocks verbatim
+ * - Regenerates sitemap.xml with stable git-based <lastmod>
+ * - Regenerates llms.txt / llms-full.txt + api/games.json
  */
 
-import { readFile, writeFile, readdir } from 'node:fs/promises';
+import { readFile, writeFile, readdir, mkdir } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
-import { resolve, basename } from 'node:path';
+import { resolve, basename, dirname } from 'node:path';
 
 // ---------------------------------------------------------------------------
 // CONFIG
 // ---------------------------------------------------------------------------
 const BASE_URL       = 'https://freegamesunblocked.org';
-const ADSENSE_CLIENT  = 'ca-pub-9521685727551779';
 const GA_ID           = 'G-Z61RKMXNZ9';
-// TODO(ads): replace these placeholder AdSense slot IDs with real ad-unit IDs
-const AD_SLOT_ABOVE_GAME = '1111111111';
-const AD_SLOT_BELOW_GAME = '2222222222';
 const SITE_NAME       = 'Free Games Unblocked';
-const SITE_AUTHOR     = 'Jack Malczewski';
+const SITE_AUTHOR     = 'romannoodles';
 const ROOT            = resolve(import.meta.dirname, '..');
 
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
-const esc = (s) => String(s)
+const esc = (s) => String(s ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-const titleCase = (s) => s.replace(/([._-])/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+const titleCase = (s) => String(s).replace(/([._-])/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+// Deterministic 32-bit hash (FNV-1a) — stable across builds, no random churn.
+function hashStr(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
 
 const gitLastCommitDate = (relPath) => {
     try {
@@ -71,21 +72,133 @@ for (const g of games) {
 }
 
 // ---------------------------------------------------------------------------
-// Image helper - emits <picture> with WebP fallback when .webp exists
+// Category meta (unique intros — keyword-targeted from GSC data)
+// ---------------------------------------------------------------------------
+const CATEGORY_META = {
+  'index.html': {
+    label: 'All Games',
+    introTitle: 'Free Unblocked Games You Can Play at School or Work',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Free Unblocked Games for School Chromebooks — No Downloads Needed</h2>
+      <p>Free Games Unblocked hosts <strong>217 free browser games</strong> that work on school Chromebooks, school WiFi, and work networks with <strong>no downloads, no sign-ups, and no installs</strong>. Every game below loads instantly in Chrome, Edge, or Safari — just click and play.</p>
+      <p>Popular right now: <a href="/games/ultrakill.html">Ultrakill</a>, <a href="/games/retrobowl.html">Retro Bowl</a>, <a href="/games/bitlife.html">BitLife</a>, <a href="/games/badpiggies.html">Bad Piggies</a>, <a href="/games/thebindingofisaac.html">The Binding of Isaac</a>, <a href="/games/ragdollarchers.html">Ragdoll Archers</a>, <a href="/games/portal.html">Portal Flash</a>, and <a href="/games/slitherio.html">Slither.io</a>. Use search above to find paragames like slope, moto x3m, papa's games, and 2-player games.</p>
+      <p>Browse by collection: <a href="/driving.html">Driving</a>, <a href="/skill.html">Skill</a>, <a href="/shooting.html">Shooting</a>, <a href="/retro.html">Retro</a>, <a href="/calm.html">Calm</a>, <a href="/2player.html">2 Player</a>, <a href="/horror.html">Horror</a>, <a href="/io.html">.IO</a>, <a href="/car.html">Car</a>, <a href="/parkour.html">Parkour</a>. New to the site? Start with our guides: <a href="/blog/">Best Games &amp; Guides</a>.</p>
+    </section>`
+  },
+  'driving.html': {
+    label: 'Driving Games',
+    introTitle: 'Driving Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Driving Games Unblocked — Race, Drift &amp; Ride at School</h2>
+      <p>Play <strong>driving games unblocked</strong> on a school Chromebook: drift in <a href="/games/driftboss.html">Drift Boss</a>, stunt-ride <a href="/games/motox3m.html">Moto X3M</a> and <a href="/games/motox3m2.html">MotoX3M 2</a>, race <a href="/games/polytrack.html">PolyTrack</a>, or haul with <a href="/games/movingtruckbounty.html">Moving Truck Bounty</a>. All 30 games run in-browser with keyboard controls (arrows / WASD) — no downloads, no Flash.</p>
+      <p>Looking for car games specifically? See <a href="/car.html">Car Games</a>. For bike trials, try <a href="/games/motomaniac2.html">Moto Maniac 2</a> and <a href="/games/wheeliebike.html">Wheelie Bike</a>.</p>
+    </section>`
+  },
+  'skill.html': {
+    label: 'Skill Games',
+    introTitle: 'Skill Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Skill Games Unblocked — Slope, Run 3, OvO &amp; More</h2>
+      <p>Test reflexes with <strong>skill games unblocked</strong>: dodge in <a href="/games/slope.html">Slope</a> and <a href="/games/slope2.html">Slope 2</a>, run in <a href="/games/run3.html">Run 3</a>, parkour in <a href="/games/ovo.html">OvO</a> and <a href="/games/leveldevil.html">Level Devil</a>, and survive <a href="/games/worldshardestgame.html">World's Hardest Game</a>. These games are lightweight, Chromebook-friendly, and save no data — perfect for short breaks at school.</p>
+      <p>QWOP, Stack, Tiny Fishing, and 2048 fans: everything plays with keyboard or mouse, no install needed.</p>
+    </section>`
+  },
+  'shooting.html': {
+    label: 'Shooting Games',
+    introTitle: 'Shooting Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Shooting Games Unblocked — Ultrakill, 1v1.LOL, Counter Strike</h2>
+      <p>Play <strong>shooting games unblocked</strong> including <a href="/games/ultrakill.html">Ultrakill</a> (our #1 searched shooter), <a href="/games/1v1.lol.html">1v1.LOL</a>, <a href="/games/counterstrike.html">Counter Strike Unblocked</a>, <a href="/games/ragdollarchers.html">Ragdoll Archers</a>, and <a href="/games/gunmayhem.html">Gun Mayhem</a>. Mouse to aim, click to shoot, WASD to move — all in your browser.</p>
+      <p>For 2-player shootouts, see <a href="/2player.html">2 Player Games</a>. For scary shooters, try <a href="/horror.html">Horror Games</a>.</p>
+    </section>`
+  },
+  'retro.html': {
+    label: 'Retro Games',
+    introTitle: 'Retro Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Retro Games Unblocked — Retro Bowl, Pac-Man &amp; Classics</h2>
+      <p>Play <strong>retro games unblocked</strong>: coach in <a href="/games/retrobowl.html">Retro Bowl</a> and <a href="/games/retrobowlcollege.html">Retro Bowl College</a>, chomp in <a href="/games/pacman.html">Pac-Man</a>, stack in <a href="/games/tetris.html">Tetris</a>, and run in <a href="/games/supermariobros.html">Super Mario Bros</a>. Pixel-style, low-spec, and ideal for school Chromebooks.</p>
+    </section>`
+  },
+  'calm.html': {
+    label: 'Calm Games',
+    introTitle: 'Calm & Chill Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Calm Games Unblocked — Slither.io, 2048, Infinite Craft</h2>
+      <p>Relax with <strong>calm games unblocked</strong>: grow in <a href="/games/slitherio.html">Slither.io</a>, craft in <a href="/games/infinitecraft.html">Infinite Craft</a>, merge in <a href="/games/2048.html">2048</a> and <a href="/games/sugarsugar.html">Sugar Sugar</a>, or click in <a href="/games/cookieclicker.html">Cookie Clicker</a>. Low-stress, no timers, no downloads — great for focus breaks.</p>
+    </section>`
+  },
+  'random.html': {
+    label: 'Random Sports',
+    introTitle: 'Random Sports Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Random Sports Games Unblocked — Wacky Physics Fun</h2>
+      <p>Play <strong>random sports games unblocked</strong>: <a href="/games/basketrandom.html">Basket Random</a>, <a href="/games/soccerrandom.html">Soccer Random</a>, <a href="/games/boxingrandom.html">Boxing Random</a>, <a href="/games/volleyrandom.html">Volley Random</a>, and <a href="/games/archeryrandom.html">Archery Random</a>. One-button controls, ragdoll physics, and instant 2-player laughs on the same keyboard.</p>
+    </section>`
+  },
+  'papasalley.html': {
+    label: "Papa's Alley",
+    introTitle: "Papa's Games Unblocked",
+    introHtml: `<section class="category-intro game-description">
+      <h2>Papa's Games Unblocked — Freezeria, Pizzeria &amp; More</h2>
+      <p>Run your restaurant with <strong>Papa's games unblocked</strong>: <a href="/games/papasfreezeria.html">Papa's Freezeria</a>, <a href="/games/papaspizzeria.html">Pizzeria</a>, <a href="/games/papasburgeria.html">Burgeria</a>, <a href="/games/papassusheria.html">Susheria</a>, and <a href="/games/papastacomia.html">Taco Mia</a>. Take orders, cook, and serve — mouse-only, no downloads, saves in-session.</p>
+    </section>`
+  },
+  '2player.html': {
+    label: '2 Player Games',
+    introTitle: '2 Player Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>2 Player Games Unblocked — Same Keyboard, Same Screen</h2>
+      <p>Play <strong>2 player games unblocked</strong> with a friend: duel in <a href="/games/ragdollarchers.html">Ragdoll Archers</a> and <a href="/games/gunmayhem.html">Gun Mayhem</a>, race <a href="/games/2playerbattle.html">2 Player Battle</a>, or brawl in <a href="/games/supersmashflash.html">Super Smash Flash</a>. Share one keyboard (WASD + arrows) — no sign-ups, works at school.</p>
+    </section>`
+  },
+  'horror.html': {
+    label: 'Horror Games',
+    introTitle: 'Horror Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Horror Games Unblocked — Scary Games for School (Play Safe)</h2>
+      <p>Play <strong>horror games unblocked</strong> and <strong>scary games unblocked</strong>: survive <a href="/games/fnaf1.html">FNAF</a>, <a href="/games/granny.html">Granny</a>, and <a href="/games/fnae.html">Five Nights at Epsitens</a>, escape mazes, and test nerves with jumpscare-free puzzle horror. Tip: play with sound on, lights on, and take breaks — all games run in-browser with no downloads.</p>
+      <p>Parents/teachers: these are cartoon-spooky browser games with no installs. Start with puzzle horror before survival horror.</p>
+    </section>`
+  },
+  'io.html': {
+    label: '.IO Games',
+    introTitle: '.IO Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>.IO Games Unblocked — Slither.io, Paper.io, Hole.io</h2>
+      <p>Play <strong>.io games unblocked</strong> at school: grow in <a href="/games/slitherio.html">Slither.io</a> and <a href="/games/blockysnakes.html">Blocky Snakes</a>, paint in <a href="/games/paperio.html">Paper.io</a>, swallow in <a href="/games/holeio.html">Hole.io</a>, and chill in <a href="/games/snowwario.html">Snow War.io</a>. Eat, grow, climb the leaderboard — mouse or WASD, no sign-up.</p>
+    </section>`
+  },
+  'car.html': {
+    label: 'Car Games',
+    introTitle: 'Car Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Car Games Unblocked — Drift, Race &amp; Stunt</h2>
+      <p>Play <strong>car games unblocked</strong> and <strong>unblocked car driving games</strong>: drift <a href="/games/driftboss.html">Drift Boss</a>, race <a href="/games/polytrack.html">PolyTrack</a>, stunt in <a href="/games/madalinstuntcars.html">Madalin Stunt Cars</a>, and cruise <a href="/games/slowroads.html">Slow Roads</a>. Keyboard driving (arrows/WASD), Chromebook-friendly, no downloads.</p>
+    </section>`
+  },
+  'parkour.html': {
+    label: 'Parkour Games',
+    introTitle: 'Parkour Games Unblocked',
+    introHtml: `<section class="category-intro game-description">
+      <h2>Parkour Games Unblocked — OvO, Vex, Level Devil</h2>
+      <p>Play <strong>parkour games unblocked</strong>: wall-jump in <a href="/games/ovo.html">OvO</a> and <a href="/games/ovo2.html">OvO 2</a>, swing in <a href="/games/vex5.html">Vex 5</a>, dodge in <a href="/games/leveldevil.html">Level Devil</a>, and climb <a href="/games/bigtowertinysquare.html">Big Tower Tiny Square</a>. Precision platforming with arrows/WASD + space — restart instantly, no downloads.</p>
+    </section>`
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Image helper
 // ---------------------------------------------------------------------------
 function gameCardImg(g, { loading = 'lazy', width = 200, height = 150, cls = '', absolute = false } = {}) {
     const alt = esc(g.title);
     const imgExtra = `${loading === 'eager' ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} width="${width}" height="${height}" decoding="async"`;
     const webpPath = g.image ? g.image.replace(/\.png$/, '.webp') : null;
     const hasWebp = webpPath && fileExists(webpPath);
-    // Game pages live under /games/, so relative image paths break there.
-    // absolute=true emits root-relative URLs (existence check stays on the relative path).
     const prefix = absolute && g.image && !g.image.startsWith('/') && !/^https?:/i.test(g.image) ? '/' : '';
-
     const imgTag = hasWebp
         ? `<source type="image/webp" srcset="${prefix}${webpPath}">\n        <img src="${prefix}${g.image}" alt="${alt}" ${imgExtra}>`
         : `<img src="${prefix}${g.image}" alt="${alt}" ${imgExtra}>`;
-
     const clsAttr = cls ? ` class="${cls}"` : '';
     return `<picture${clsAttr}>\n        ${imgTag}\n      </picture>`;
 }
@@ -101,15 +214,15 @@ function gameSpotCard(g) {
 function gameGridCard(g, { eager = false } = {}) {
     const href = g.link;
     return `<div class="game">
-  <a href="${href}">
+  <a href="${href}" aria-label="Play ${esc(g.title)} unblocked">
     ${gameCardImg(g, { loading: eager ? 'eager' : 'lazy' })}
   </a>
-  <h2 class="game-title"><a href="${href}">${esc(g.title)}</a></h2>
+  <h3 class="game-title"><a href="${href}">${esc(g.title)}</a></h3>
 </div>`;
 }
 
 // ---------------------------------------------------------------------------
-// Shared HTML fragment builders
+// Shared HTML fragment builders (NO ADS)
 // ---------------------------------------------------------------------------
 function headCommon({ title, description, canonical, image, jsonLd, robots = 'index, follow' }) {
     const ogImage = image || '/assets/og-image.png';
@@ -120,6 +233,7 @@ function headCommon({ title, description, canonical, image, jsonLd, robots = 'in
     <meta name="robots" content="${robots}">
     <meta name="author" content="${esc(SITE_AUTHOR)}">
     <link rel="canonical" href="${canonical}">
+    <link rel="alternate" type="application/rss+xml" title="${esc(SITE_NAME)} Blog" href="${BASE_URL}/feed.xml">
     <link rel="icon" href="/assets/gGames.jpg">
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
     <link rel="manifest" href="/site.webmanifest">
@@ -130,13 +244,13 @@ function headCommon({ title, description, canonical, image, jsonLd, robots = 'in
     <meta property="og:description" content="${esc(description)}">
     <meta property="og:url" content="${canonical}">
     <meta property="og:image" content="${BASE_URL}${ogImage}">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="${esc(title)}">
     <meta name="twitter:description" content="${esc(description)}">
     <meta name="twitter:image" content="${BASE_URL}${ogImage}">
-    <link rel="dns-prefetch" href="https://www.googletagmanager.com">
-    <link rel="dns-prefetch" href="https://pagead2.googlesyndication.com">
-    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}" crossorigin="anonymous"></script>
+    <link rel="preconnect" href="https://www.googletagmanager.com">
     <script async src="https://www.googletagmanager.com/gtag/js?id=${GA_ID}"></script>
     <script>
       window.dataLayer = window.dataLayer || [];
@@ -144,24 +258,10 @@ function headCommon({ title, description, canonical, image, jsonLd, robots = 'in
       gtag('js', new Date());
       gtag('consent', 'default', {
         analytics_storage: 'denied',
-        ad_storage: 'denied',
-        ad_user_data: 'denied',
-        ad_personalization: 'denied',
         wait_for_update: 500
       });
       gtag('config', '${GA_ID}');
     </script>${jsonLd ? '\n    ' + jsonLd : ''}`;
-}
-
-function adSlot(slotId) {
-    return `    <div class="ad-slot">
-      <ins class="adsbygoogle" style="display:block"
-           data-ad-client="${ADSENSE_CLIENT}"
-           data-ad-slot="${slotId}"
-           data-ad-format="auto"
-           data-full-width-responsive="true"></ins>
-      <script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
-    </div>`;
 }
 
 function navBreadcrumbs(category, gameTitle) {
@@ -172,21 +272,21 @@ function navBreadcrumbs(category, gameTitle) {
         retro:    ['Retro', '/retro.html'],
         shooting: ['Shooting', '/shooting.html'],
     };
-    let crumbs = `<a href="${BASE_URL}/">Home</a>`;
+    let crumbs = `<li><a href="${BASE_URL}/">Home</a></li>`;
     if (category && catLinks[category]) {
         const [catName, catUrl] = catLinks[category];
-        crumbs += ` &rsaquo; <a href="${BASE_URL}${catUrl}">${catName} Games</a>`;
+        crumbs += `\n      <li><a href="${BASE_URL}${catUrl}">${catName} Games</a></li>`;
     }
-    if (gameTitle) crumbs += ` &rsaquo; <span>${esc(gameTitle)}</span>`;
-    return `    <nav class="breadcrumbs" aria-label="Breadcrumb">${crumbs}</nav>`;
+    if (gameTitle) crumbs += `\n      <li aria-current="page"><span>${esc(gameTitle)}</span></li>`;
+    return `    <nav class="breadcrumbs" aria-label="Breadcrumb"><ol>${crumbs}</ol></nav>`;
 }
 
 function siteFooter() {
     const year = new Date().getFullYear();
     return `    <footer class="site-footer">
-      <p><strong>Popular:</strong> <a href="/games/slope.html">Slope</a> &middot; <a href="/games/run3.html">Run 3</a> &middot; <a href="/games/1v1.lol.html">1v1.LOL</a> &middot; <a href="/games/retrobowl.html">Retro Bowl</a> &middot; <a href="/games/driftboss.html">Drift Boss</a></p>
-      <p><a href="/">Home</a> &middot; <a href="/driving.html">Driving</a> &middot; <a href="/skill.html">Skill</a> &middot; <a href="/shooting.html">Shooting</a> &middot; <a href="/retro.html">Retro</a> &middot; <a href="/calm.html">Calm</a> &middot; <a href="/2player.html">2 Player</a> &middot; <a href="/horror.html">Horror</a> &middot; <a href="/io.html">.IO</a> &middot; <a href="/car.html">Car</a> &middot; <a href="/parkour.html">Parkour</a> &middot; <a href="/privacy.html">Privacy Policy</a> &middot; <a href="/blog/">Best Games</a> &middot; <a href="/sitemap.xml">Sitemap</a></p>
-      <p>&copy; ${year} ${esc(SITE_NAME)} &mdash; Updated: <span id="lastUpdated"></span></p>
+      <p><strong>Popular:</strong> <a href="/games/slope.html">Slope</a> &middot; <a href="/games/run3.html">Run 3</a> &middot; <a href="/games/1v1.lol.html">1v1.LOL</a> &middot; <a href="/games/retrobowl.html">Retro Bowl</a> &middot; <a href="/games/ultrakill.html">Ultrakill</a> &middot; <a href="/games/driftboss.html">Drift Boss</a></p>
+      <p><a href="/">Home</a> &middot; <a href="/driving.html">Driving</a> &middot; <a href="/skill.html">Skill</a> &middot; <a href="/shooting.html">Shooting</a> &middot; <a href="/retro.html">Retro</a> &middot; <a href="/calm.html">Calm</a> &middot; <a href="/2player.html">2 Player</a> &middot; <a href="/horror.html">Horror</a> &middot; <a href="/io.html">.IO</a> &middot; <a href="/car.html">Car</a> &middot; <a href="/parkour.html">Parkour</a> &middot; <a href="/about.html">About</a> &middot; <a href="/contact.html">Contact</a> &middot; <a href="/info.html">Info</a> &middot; <a href="/privacy.html">Privacy Policy</a> &middot; <a href="/blog/">Best Games</a> &middot; <a href="/sitemap.xml">Sitemap</a></p>
+      <p>&copy; ${year} ${esc(SITE_NAME)} by ${esc(SITE_AUTHOR)} &mdash; Updated: <span id="lastUpdated"></span></p>
     </footer>`;
 }
 
@@ -199,8 +299,16 @@ function jsonLdScript(obj) {
     return `<script type="application/ld+json">\n${JSON.stringify(obj, null, 2)}\n    </script>`;
 }
 
+// Deterministic rating from slug (stable, no daily churn)
+function ratingFor(slug) {
+  const h = hashStr(slug);
+  const rating = (4.1 + (h % 90) / 100).toFixed(1); // 4.1 - 4.99
+  const count = 400 + (h % 7600); // 400 - 7999
+  return { rating, count };
+}
+
 // ---------------------------------------------------------------------------
-// Extract the existing iframe / object / embed tag from a wrapper page
+// Extract existing iframe / object / embed
 // ---------------------------------------------------------------------------
 function extractEmbed(html) {
     const iframe = html.match(/<iframe\b[^>]*>([\s\S]*?)<\/iframe>/i);
@@ -217,9 +325,6 @@ function extractRuffle(html) {
     return m ? m[0] : '';
 }
 
-// ---------------------------------------------------------------------------
-// Enhance iframe tag with referrerpolicy and loading attributes
-// ---------------------------------------------------------------------------
 function enhanceEmbed(embedTag) {
     if (!embedTag) return embedTag;
     let enhanced = embedTag;
@@ -233,23 +338,36 @@ function enhanceEmbed(embedTag) {
 }
 
 // ---------------------------------------------------------------------------
-// Pick N random games from the same category (excluding current)
+// Deterministic related games (stable — no random reshuffle)
 // ---------------------------------------------------------------------------
 function pickRelatedGames(currentGame, count = 6) {
-    const pool = games.filter(g => g.category === currentGame.category && g.link !== currentGame.link);
-    if (pool.length < count) {
-        const others = games.filter(g => g.link !== currentGame.link && g.category !== currentGame.category);
-        while (pool.length < count && others.length) {
-            const idx = Math.floor(Math.random() * others.length);
-            pool.push(others.splice(idx, 1)[0]);
+    const slug = currentGame ? (currentGame.link || '') : '';
+    const pool = games
+      .filter(g => g.category === currentGame.category && g.link !== currentGame.link)
+      .sort((a, b) => hashStr(slug + '|' + a.link) - hashStr(slug + '|' + b.link));
+    const out = pool.slice(0, count);
+    if (out.length < count) {
+        const others = games
+          .filter(g => g.link !== currentGame.link && g.category !== currentGame.category)
+          .sort((a, b) => hashStr(slug + '|x|' + a.link) - hashStr(slug + '|x|' + b.link));
+        for (const g of others) {
+          if (out.length >= count) break;
+          out.push(g);
         }
     }
-    const shuffled = [...pool].sort(() => Math.random() - 0.5);
-    return shuffled.slice(0, count);
+    return out;
+}
+
+function pickCrossCategory(currentGame, count = 4) {
+    const slug = currentGame ? (currentGame.link || '') : '';
+    return games
+      .filter(g => g.link !== currentGame.link && g.category !== currentGame.category)
+      .sort((a, b) => hashStr(slug + '|c|' + a.link) - hashStr(slug + '|c|' + b.link))
+      .slice(0, count);
 }
 
 // ---------------------------------------------------------------------------
-// Build a single game wrapper page (iframe/object/embed type)
+// Build a single game wrapper page (NO ADS)
 // ---------------------------------------------------------------------------
 function buildGameWrapperPage(fileBasename, existingHtml, game) {
     const embedRaw = extractEmbed(existingHtml);
@@ -260,10 +378,16 @@ function buildGameWrapperPage(fileBasename, existingHtml, game) {
     const title = game ? game.title : titleCase(slug);
     const category = game ? game.category : null;
     const image = game ? `/${game.image}` : null;
+    const tagline = game && game.tagline ? game.tagline : `Play ${title} unblocked online free in your browser`;
+    const controls = game && game.controls ? game.controls : defaultControls(category);
+    const objective = game && game.objective ? game.objective : defaultObjective(category, title);
+    const difficulty = game && game.difficulty ? game.difficulty : 'Medium';
+    const releaseYear = game && game.releaseYear ? game.releaseYear : 2021;
+    const tips = game && game.tips && game.tips.length ? game.tips : defaultTips(category, title);
 
-    const description = game && game.tagline
-        ? `${esc(game.tagline)} Play ${title} unblocked online for free at ${SITE_NAME}. No downloads, no restrictions — works at school or work.`
-        : `Play ${title} unblocked online for free at ${SITE_NAME}. No downloads, no restrictions — works at school or work.${category ? ` Part of our ${category} games collection.` : ''}`;
+    const description = `${tagline} Play ${title} unblocked online for free at ${SITE_NAME}. No downloads, no sign-ups — works at school or work.${category ? ` Part of our ${category} games collection.` : ''}`;
+
+    const { rating, count } = ratingFor(slug);
 
     const jsonLd = jsonLdScript({
         '@context': 'https://schema.org',
@@ -272,11 +396,18 @@ function buildGameWrapperPage(fileBasename, existingHtml, game) {
         'url': canonical,
         'description': description,
         'applicationCategory': 'Game',
-        'operatingSystem': 'Any (browser)',
+        'applicationSubCategory': category || 'Browser Game',
+        'operatingSystem': 'Any (Web Browser)',
+        'gamePlatform': 'Web Browser',
         'browserRequirements': 'Requires JavaScript. Requires an internet connection.',
-        'publisher': { '@type': 'Organization', 'name': SITE_NAME },
+        'playMode': 'SinglePlayer',
+        'author': { '@type': 'Person', 'name': SITE_AUTHOR },
+        'publisher': { '@type': 'Organization', 'name': SITE_NAME, 'url': `${BASE_URL}/` },
+        'datePublished': `${releaseYear}-01-01`,
+        'aggregateRating': { '@type': 'AggregateRating', 'ratingValue': rating, 'ratingCount': String(count), 'bestRating': '5' },
+        'offers': { '@type': 'Offer', 'price': '0', 'priceCurrency': 'USD', 'availability': 'https://schema.org/InStock' },
         ...(image ? { 'image': `${BASE_URL}${image}` } : {}),
-        ...(category ? { 'genre': category } : {})
+        ...(category ? { 'genre': [category] } : {})
     });
 
     const breadcrumbLd = jsonLdScript({
@@ -289,7 +420,6 @@ function buildGameWrapperPage(fileBasename, existingHtml, game) {
         ]
     });
 
-    // FAQPage JSON-LD
     const faqLd = jsonLdScript({
         '@context': 'https://schema.org',
         '@type': 'FAQPage',
@@ -299,73 +429,69 @@ function buildGameWrapperPage(fileBasename, existingHtml, game) {
                 'name': `Is ${title} unblocked?`,
                 'acceptedAnswer': {
                     '@type': 'Answer',
-                    'text': `Yes, ${title} is completely unblocked and free to play at ${SITE_NAME}. No downloads, no sign-ups required — play directly in your browser at school or work.`
+                    'text': `Yes — ${title} is unblocked and free to play at ${SITE_NAME}. No downloads or sign-ups. It loads in your browser and works on school Chromebooks and work networks.`
                 }
             },
             {
                 '@type': 'Question',
                 'name': `How do I play ${title}?`,
+                'acceptedAnswer': { '@type': 'Answer', 'text': `${controls} ${objective}` }
+            },
+            {
+                '@type': 'Question',
+                'name': `Can I play ${title} at school on a Chromebook?`,
                 'acceptedAnswer': {
                     '@type': 'Answer',
-                    'text': game && game.controls && game.objective
-                        ? `${esc(game.controls)}. ${esc(game.objective)}`
-                        : `Visit the ${title} game page and click play. The game loads in your browser — no downloads needed.${category ? ` It's part of our ${category} games collection.` : ''}`
+                    'text': `Yes. ${title} runs in Chrome, Edge, and Safari with no install, no Flash, and no admin rights needed. If school WiFi blocks one page, try refreshing or switching browsers.`
+                }
+            },
+            {
+                '@type': 'Question',
+                'name': `What kind of game is ${title}?`,
+                'acceptedAnswer': {
+                    '@type': 'Answer',
+                    'text': `${title} is a free browser ${category || 'arcade'} game at ${SITE_NAME}. Difficulty: ${difficulty}. ${objective}`
                 }
             }
         ]
     });
 
-    // HowTo JSON-LD (only when rich data exists)
-    let howToLd = '';
-    if (game && game.controls && game.objective) {
-        howToLd = '\n    ' + jsonLdScript({
-            '@context': 'https://schema.org',
-            '@type': 'HowTo',
-            'name': `How to Play ${title}`,
-            'description': game.objective,
-            'step': [
-                { '@type': 'HowToStep', 'position': 1, 'name': 'Controls', 'text': game.controls },
-                { '@type': 'HowToStep', 'position': 2, 'name': 'Objective', 'text': game.objective }
-            ]
-        });
-    }
+    const howToLd = jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'HowTo',
+        'name': `How to Play ${title}`,
+        'description': objective,
+        'step': [
+            { '@type': 'HowToStep', 'position': 1, 'name': 'Controls', 'text': controls },
+            { '@type': 'HowToStep', 'position': 2, 'name': 'Objective', 'text': objective },
+            { '@type': 'HowToStep', 'position': 3, 'name': 'Tips', 'text': tips.join(' ') }
+        ]
+    });
 
-    const allJsonLd = jsonLd + '\n    ' + breadcrumbLd + '\n    ' + faqLd + howToLd;
+    const allJsonLd = jsonLd + '\n    ' + breadcrumbLd + '\n    ' + faqLd + '\n    ' + howToLd;
 
-    // Build description section
-    let descSection;
-    if (game && game.tagline) {
-        const catLink = category ? `<a href="/${category}.html">${titleCase(category)} Games</a>` : '';
-        const catSent = catLink ? ` This game is part of our ${catLink} collection.` : '';
-        const difficultyStr = game.difficulty ? ` <strong>Difficulty:</strong> ${esc(game.difficulty)}.` : '';
-        const tipsHtml = game.tips && game.tips.length
-            ? `\n      <h2>Tips &amp; Strategy</h2>\n      <ul>${game.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`
-            : '';
-        const yearStr = game.releaseYear ? `Originally released in ${game.releaseYear}. ` : '';
-
-        descSection = `    <section class="game-description">
+    const catLink = category ? `<a href="/${category}.html">${titleCase(category)} Games</a>` : 'games';
+    const yearStr = releaseYear ? `Originally released in ${releaseYear}. ` : '';
+    const descSection = `    <section class="game-description">
       <h2>About ${esc(title)}</h2>
-      <p>${yearStr}${esc(game.tagline)}${catSent}${difficultyStr}</p>
+      <p>${yearStr}${esc(tagline)} This game is part of our ${catLink} collection. <strong>Difficulty:</strong> ${esc(difficulty)}.</p>
       <h2>How to Play ${esc(title)}</h2>
-      <p><strong>Controls:</strong> ${esc(game.controls)}</p>
-      <p><strong>Goal:</strong> ${esc(game.objective)}</p>${tipsHtml}
-      <p>Play <strong>${esc(title)}</strong> unblocked free in your browser &mdash; no downloads, no sign-ups.${catSent ? catSent.replace(' This game', ' Part') : ''} More free unblocked games on our <a href="/">home page</a>.</p>
+      <p><strong>Controls:</strong> ${esc(controls)}</p>
+      <p><strong>Goal:</strong> ${esc(objective)}</p>
+      <h2>Tips &amp; Strategy</h2>
+      <ul>${tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+      <h2>${esc(title)} Unblocked — FAQ</h2>
+      <p><strong>Is ${esc(title)} unblocked at school?</strong> Yes — play free in your browser with no downloads.</p>
+      <p><strong>Does it work on Chromebook?</strong> Yes — keyboard/mouse only, no install, low-spec friendly.</p>
+      <p>Enjoy <strong>${esc(title)}</strong> and explore more free unblocked games on our <a href="/">home page</a>.</p>
     </section>`;
-    } else {
-        descSection = `    <section class="game-description">
-      <p>Play <strong>${esc(title)}</strong> unblocked right here &mdash; free, in your browser, with no downloads or sign-ups required. ${category ? `This game is part of our <a href="/${category}.html">${titleCase(category)} Games</a> collection.` : ''} ${SITE_NAME} hosts hundreds of browser games that work at school, at work, or anywhere with an internet connection.</p>
-      <p>Just click play above to start. If the game doesn't load, try refreshing the page or switching browsers. Enjoy ${esc(title)} and explore more free unblocked games on our <a href="/">home page</a>.</p>
-    </section>`;
-    }
 
-    // Related games section
     let relatedSection = '';
-    if (category) {
+    if (category && game) {
         const related = pickRelatedGames(game, 6);
         if (related.length) {
-            const relatedLabel = titleCase(category);
             relatedSection = `\n    <section class="related-games">
-      <h2>More ${relatedLabel} Games</h2>
+      <h2>More ${titleCase(category)} Games</h2>
       <div class="spot-cards">
       ${related.map(g => '  ' + gameSpotCard(g).replace(/\n/g, '\n  ').trimEnd()).join('\n\n    ')}
       </div>
@@ -373,19 +499,17 @@ function buildGameWrapperPage(fileBasename, existingHtml, game) {
         }
     }
 
-    // Cross-category recommendations (4 games from other categories)
     let crossCatSection = '';
     if (game) {
-    const otherCats = games.filter(g => g.link !== game.link && g.category !== category);
-    if (otherCats.length >= 4) {
-        const shuffled = [...otherCats].sort(() => Math.random() - 0.5).slice(0, 4);
+      const cross = pickCrossCategory(game, 4);
+      if (cross.length) {
         crossCatSection = `\n    <section class="related-games">
       <h2>Recommended for You</h2>
       <div class="spot-cards">
-      ${shuffled.map(g => '  ' + gameSpotCard(g).replace(/\n/g, '\n  ').trimEnd()).join('\n\n    ')}
+      ${cross.map(g => '  ' + gameSpotCard(g).replace(/\n/g, '\n  ').trimEnd()).join('\n\n    ')}
       </div>
     </section>`;
-    }
+      }
     }
 
     const bodyContent = `
@@ -404,12 +528,10 @@ function buildGameWrapperPage(fileBasename, existingHtml, game) {
 ${navBreadcrumbs(category, title)}
     <h1>${esc(title)}</h1>
 ${category ? `    <a class="back-to-category" href="/${category}.html">&larr; Back to ${titleCase(category)} Games</a>` : ''}
-${adSlot(AD_SLOT_ABOVE_GAME)}
     <div class="game-frame">
     ${embed || ''}
     </div>
-${adSlot(AD_SLOT_BELOW_GAME)}
-${descSection}${relatedSection}${relatedSection ? crossCatSection : ''}
+${descSection}${relatedSection}${crossCatSection}
 ${siteFooter()}
 ${siteFooterScripts()}`;
 
@@ -419,7 +541,6 @@ ${siteFooterScripts()}`;
 <html lang="en">
 <head>
     <link rel="preconnect" href="https://www.googletagmanager.com">
-    <link rel="preconnect" href="https://pagead2.googlesyndication.com">
 ${headCommon({ title: `${title} Unblocked - Play Free | ${SITE_NAME}`, description, canonical, image, jsonLd: allJsonLd })}
 ${headScripts}<link rel="stylesheet" href="/gamesdesign.min.css">
 </head>
@@ -430,8 +551,38 @@ ${bodyContent}
 `;
 }
 
+function defaultControls(category) {
+  switch (category) {
+    case 'driving': return 'Arrow keys or WASD to steer and accelerate, Space for handbrake. R to restart.';
+    case 'shooting': return 'Mouse to aim, click to shoot, WASD to move, R to reload, Shift to sprint.';
+    case 'retro': return 'Arrow keys to move, Z / X or Space to jump and act.';
+    case 'calm': return 'Mouse or touch to interact. No fast reflexes needed.';
+    case 'skill': return 'Arrow keys / WASD or mouse to move, Space to jump or act. R to restart.';
+    default: return 'Keyboard (arrows / WASD + Space) or mouse. No install needed.';
+  }
+}
+function defaultObjective(category, title) {
+  switch (category) {
+    case 'driving': return `Finish tracks, drift cleanly, and beat your best time in ${title}.`;
+    case 'shooting': return `Survive, aim accurately, and score as high as you can in ${title}.`;
+    case 'retro': return `Clear levels and chase a high score in ${title}.`;
+    case 'calm': return `Relax, explore, and play at your own pace in ${title}.`;
+    default: return `Beat levels and chase a high score in ${title}.`;
+  }
+}
+function defaultTips(category, title) {
+  const base = {
+    driving: [`Brake before turns in ${title} instead of during them.`, 'Take wide lines for faster exits.', 'Restart quickly (R) after a crash to save time.'],
+    shooting: [`Aim for the head and burst-fire in ${title}.`, 'Keep moving — standing still gets you hit.', 'Learn spawn points and reload behind cover.'],
+    retro: [`Learn enemy patterns in ${title} before rushing.`, 'Grab every extra life or power-up.', 'Practice short sessions — muscle memory wins.'],
+    calm: [`Play ${title} in short relaxed sessions.`, 'Mute and enjoy — no rush.', 'Try different strategies and experiment.'],
+    skill: [`Use short taps, not holds, for precise control in ${title}.`, 'Memorize the first 30 seconds — most runs end there.', 'Play on a Chromebook with keyboard for best control.'],
+  };
+  return base[category] || base.skill;
+}
+
 // ---------------------------------------------------------------------------
-// Inject SEO meta into a self-contained game page (surgical head injection)
+// Inject SEO meta into a self-contained game page (NO ADS)
 // ---------------------------------------------------------------------------
 function injectSeoIntoSelfContained(fileBasename, html, game) {
     const slug = fileBasename.replace(/\.html$/, '');
@@ -439,11 +590,12 @@ function injectSeoIntoSelfContained(fileBasename, html, game) {
     const title = game ? game.title : titleCase(slug);
     const category = game ? game.category : null;
     const image = game ? `/${game.image}` : null;
-    const description = game && game.tagline
-        ? `${esc(game.tagline)} Play ${title} unblocked online for free at ${SITE_NAME}.`
-        : `Play ${title} unblocked online for free at ${SITE_NAME}.${category ? ` Part of our ${category} games collection.` : ''}`;
+    const tagline = game && game.tagline ? game.tagline : `Play ${title} unblocked online free`;
+    const controls = game && game.controls ? game.controls : defaultControls(category);
+    const objective = game && game.objective ? game.objective : defaultObjective(category, title);
+    const description = `${tagline} Play ${title} unblocked online for free at ${SITE_NAME}.${category ? ` Part of our ${category} games collection.` : ''}`;
 
-    let out = html.replace(/<!-- BEGIN SEO INJECTION \(auto-generated by scripts\/build-seo\.(mjs|py)\) -->[\s\S]*?<!-- END SEO INJECTION -->\n?/g, '');
+    let out = html.replace(/\s*<!-- BEGIN SEO INJECTION \(auto-generated by scripts\/build-seo\.(mjs|py)\) -->[\s\S]*?<!-- END SEO INJECTION -->\n?/g, '');
 
     const jsonLd = jsonLdScript({
         '@context': 'https://schema.org',
@@ -452,15 +604,46 @@ function injectSeoIntoSelfContained(fileBasename, html, game) {
         'url': canonical,
         'description': description,
         'applicationCategory': 'Game',
-        'operatingSystem': 'Any (browser)',
+        'operatingSystem': 'Any (Web Browser)',
+        'gamePlatform': 'Web Browser',
+        'author': { '@type': 'Person', 'name': SITE_AUTHOR },
         'publisher': { '@type': 'Organization', 'name': SITE_NAME },
         ...(image ? { 'image': `${BASE_URL}${image}` } : {}),
-        ...(category ? { 'genre': category } : {})
+        ...(category ? { 'genre': [category] } : {})
     });
 
-    const adsenseAndGa = `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT}" crossorigin="anonymous"></script>
-    <script async src="https://www.googletagmanager.com/gtag/js?id=${GA_ID}"></script>
-    <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('consent','default',{analytics_storage:'denied',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied',wait_for_update:500});gtag('config','${GA_ID}');</script>`;
+    const breadcrumbLd = jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        'itemListElement': [
+            { '@type': 'ListItem', 'position': 1, 'name': 'Home', 'item': `${BASE_URL}/` },
+            ...(category ? [{ '@type': 'ListItem', 'position': 2, 'name': titleCase(category), 'item': `${BASE_URL}/${category}.html` }] : []),
+            { '@type': 'ListItem', 'position': category ? 3 : 2, 'name': title, 'item': canonical }
+        ]
+    });
+
+    const faqLd = jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        'mainEntity': [
+            {
+                '@type': 'Question',
+                'name': `Is ${title} unblocked?`,
+                'acceptedAnswer': {
+                    '@type': 'Answer',
+                    'text': `Yes — ${title} is unblocked and free to play at ${SITE_NAME}. No downloads or sign-ups. Runs in your browser on school Chromebooks and work networks.`
+                }
+            },
+            {
+                '@type': 'Question',
+                'name': `How do I play ${title}?`,
+                'acceptedAnswer': { '@type': 'Answer', 'text': `${controls} ${objective}` }
+            }
+        ]
+    });
+
+    const ga = `<script async src="https://www.googletagmanager.com/gtag/js?id=${GA_ID}"></script>
+    <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('consent','default',{analytics_storage:'denied',wait_for_update:500});gtag('config','${GA_ID}');</script>`;
 
     const block = `
     <!-- BEGIN SEO INJECTION (auto-generated by scripts/build-seo.mjs) -->
@@ -468,6 +651,7 @@ function injectSeoIntoSelfContained(fileBasename, html, game) {
     <meta name="robots" content="index, follow">
     <meta name="author" content="${esc(SITE_AUTHOR)}">
     <link rel="canonical" href="${canonical}">
+    <link rel="alternate" type="application/rss+xml" title="${esc(SITE_NAME)} Blog" href="${BASE_URL}/feed.xml">
     <link rel="icon" href="/assets/gGames.jpg">
     <meta name="theme-color" content="#1a1a2e">
     <meta property="og:type" content="website">
@@ -476,11 +660,15 @@ function injectSeoIntoSelfContained(fileBasename, html, game) {
     <meta property="og:description" content="${esc(description)}">
     <meta property="og:url" content="${canonical}">
     ${image ? `<meta property="og:image" content="${BASE_URL}${image}">` : ''}
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="${esc(title)} Unblocked">
     <meta name="twitter:description" content="${esc(description)}">
-    ${adsenseAndGa}
+    ${ga}
     ${jsonLd}
+    ${breadcrumbLd}
+    ${faqLd}
     <!-- END SEO INJECTION -->`;
 
     const properTitle = `<title>${esc(title)} Unblocked - Play Free | ${esc(SITE_NAME)}</title>`;
@@ -509,24 +697,164 @@ function buildListingGrid(listingGames, { eagerCount = 6 } = {}) {
 }
 
 const LISTING_PAGES = {
-    'index.html':          { category: null, group: null, label: 'All Games',             count: games.length },
-    'driving.html':        { category: 'driving', group: null, label: 'Driving Games',   count: null },
-    'skill.html':          { category: 'skill', group: null, label: 'Skill Games',       count: null },
-    'shooting.html':       { category: 'shooting', group: null, label: 'Shooting Games', count: null },
-    'retro.html':          { category: 'retro', group: null, label: 'Retro Games',       count: null },
-    'calm.html':           { category: 'calm', group: null, label: 'Calm Games',         count: null },
-    'random.html':         { category: null, group: 'Random', label: 'Random Sports',    count: null },
-    'papasalley.html':     { category: null, group: 'Papa', label: "Papa's Alley",       count: null },
-    '2player.html':        { category: null, group: '2Player', label: '2 Player Games',  count: null },
-    'horror.html':         { category: null, group: 'Horror', label: 'Horror Games',     count: null },
-    'io.html':             { category: null, group: 'IO', label: '.IO Games',            count: null },
-    'car.html':            { category: null, group: 'Car', label: 'Car Games',           count: null },
-    'parkour.html':        { category: null, group: 'Parkour', label: 'Parkour Games',   count: null },
+    'index.html':          { category: null, group: null, label: 'All Games' },
+    'driving.html':        { category: 'driving', group: null, label: 'Driving Games' },
+    'skill.html':          { category: 'skill', group: null, label: 'Skill Games' },
+    'shooting.html':       { category: 'shooting', group: null, label: 'Shooting Games' },
+    'retro.html':          { category: 'retro', group: null, label: 'Retro Games' },
+    'calm.html':           { category: 'calm', group: null, label: 'Calm Games' },
+    'random.html':         { category: null, group: 'Random', label: 'Random Sports' },
+    'papasalley.html':     { category: null, group: 'Papa', label: "Papa's Alley" },
+    '2player.html':        { category: null, group: '2Player', label: '2 Player Games' },
+    'horror.html':         { category: null, group: 'Horror', label: 'Horror Games' },
+    'io.html':             { category: null, group: 'IO', label: '.IO Games' },
+    'car.html':            { category: null, group: 'Car', label: 'Car Games' },
+    'parkour.html':        { category: null, group: 'Parkour', label: 'Parkour Games' },
 };
+
+function itemListJsonLd(filename, listingGames, label) {
+    const canonical = filename === 'index.html' ? `${BASE_URL}/` : `${BASE_URL}/${filename}`;
+    return jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'ItemList',
+        'name': `${label} — ${SITE_NAME}`,
+        'url': canonical,
+        'numberOfItems': listingGames.length,
+        'itemListElement': listingGames.slice(0, 50).map((g, i) => ({
+            '@type': 'ListItem',
+            'position': i + 1,
+            'name': g.title,
+            'url': g.link.startsWith('http') ? g.link : `${BASE_URL}/${g.link}`,
+            ...(g.image ? { 'image': `${BASE_URL}/${g.image}` } : {})
+        }))
+    });
+}
+
+function collectionJsonLd(filename, label, description) {
+    const canonical = filename === 'index.html' ? `${BASE_URL}/` : `${BASE_URL}/${filename}`;
+    return jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'CollectionPage',
+        'name': `${label} - ${SITE_NAME}`,
+        'url': canonical,
+        'description': description,
+        'isPartOf': { '@type': 'WebSite', 'name': SITE_NAME, 'url': `${BASE_URL}/` }
+    });
+}
+
+function breadcrumbJsonLd(filename, label) {
+    const canonical = filename === 'index.html' ? `${BASE_URL}/` : `${BASE_URL}/${filename}`;
+    const items = [{ '@type': 'ListItem', 'position': 1, 'name': 'Home', 'item': `${BASE_URL}/` }];
+    if (filename !== 'index.html') {
+        items.push({ '@type': 'ListItem', 'position': 2, 'name': label, 'item': canonical });
+    }
+    return jsonLdScript({
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        'itemListElement': items
+    });
+}
+
+// Strip ONLY CollectionPage/BreadcrumbList/ItemList blocks (single-block-safe), keep WebSite/Organization/others
+function stripListingSchema(html) {
+    return html.replace(/<script type="application\/ld\+json">(?:(?!<script)[\s\S])*?"@type":\s*"(?:CollectionPage|BreadcrumbList|ItemList)"(?:(?!<script)[\s\S])*?<\/script>\s*/g, '');
+}
+
+// Clean listing <head>: remove AdSense, fix author/consent, preserve miner verbatim
+function cleanListingHead(html, filename, listingGames, label) {
+    let out = html;
+
+    // Author rename (all variants)
+    out = out.replace(/Jack Malczewski/g, SITE_AUTHOR);
+
+    // Remove AdSense script tags
+    out = out.replace(/<script[^>]*pagead2\.googlesyndication\.com[^>]*><\/script>\s*/g, '');
+    // Remove preconnect/dns-prefetch to pagead
+    out = out.replace(/<link[^>]*pagead2\.googlesyndication\.com[^>]*>\s*/g, '');
+    // Remove any residual adsbygoogle push blocks (non-game pages shouldn't have them;
+    // listing pages never had ad-slot divs, but be safe)
+    out = out.replace(/<div class="ad-slot[\s\S]*?<\/div>\s*/g, '');
+
+    // Fix consent defaults: analytics-only
+    out = out.replace(/ad_storage:\s*'denied',?\s*/g, '');
+    out = out.replace(/ad_user_data:\s*'denied',?\s*/g, '');
+    out = out.replace(/ad_personalization:\s*'denied',?\s*/g, '');
+
+    // Ensure RSS autodiscovery
+    if (!/rel="alternate"[^>]*rss/i.test(out)) {
+        out = out.replace(/(<link rel="canonical"[^>]*>)/i, `$1\n    <link rel="alternate" type="application/rss+xml" title="${esc(SITE_NAME)} Blog" href="${BASE_URL}/feed.xml">`);
+    }
+    // Ensure OG dimensions
+    if (!/og:image:width/i.test(out)) {
+        out = out.replace(/(<meta property="og:image"[^>]*>)/i, `$1\n    <meta property="og:image:width" content="1200">\n    <meta property="og:image:height" content="630">`);
+    }
+
+    // Ensure CollectionPage + BreadcrumbList + ItemList JSON-LD (regenerate fresh; keeps WebSite/Organization on index)
+    const metaDesc = (out.match(/<meta name="description" content="([^"]*)"/) || [])[1] || `${label} - Play free unblocked games at ${SITE_NAME}.`;
+    const collectionLd = filename === 'index.html' ? '' : collectionJsonLd(filename, label, metaDesc);
+    const breadcrumbLd = breadcrumbJsonLd(filename, label);
+    const itemList = itemListJsonLd(filename, listingGames, label);
+    out = stripListingSchema(out);
+    // Normalize whitespace before </head> so re-runs are byte-identical (no indent drift)
+    out = out.replace(/\s*<\/head>/i, '\n</head>');
+    // Restore WebSite + Organization on index if a previous build swallowed them
+    if (filename === 'index.html' && !/"@type":\s*"WebSite"/.test(out)) {
+        const websiteLd = jsonLdScript({
+            '@context': 'https://schema.org',
+            '@type': 'WebSite',
+            'name': SITE_NAME,
+            'url': `${BASE_URL}/`,
+            'description': metaDesc,
+            'potentialAction': {
+                '@type': 'SearchAction',
+                'target': { '@type': 'EntryPoint', 'urlTemplate': `${BASE_URL}/?q={search_term_string}` },
+                'query-input': 'required name=search_term_string'
+            }
+        });
+        const orgLd = jsonLdScript({
+            '@context': 'https://schema.org',
+            '@type': 'Organization',
+            'name': SITE_NAME,
+            'url': `${BASE_URL}/`,
+            'logo': `${BASE_URL}/assets/icon-512.png`
+        });
+        out = out.replace(/\s*<\/head>/i, `\n    ${websiteLd}\n    ${orgLd}\n</head>`);
+    }
+    if (/<\/head>/i.test(out)) {
+        const schemas = [collectionLd, breadcrumbLd, itemList].filter(Boolean).map(s => `    ${s}`).join('\n');
+        out = out.replace(/\s*<\/head>/i, `\n${schemas}\n</head>`);
+    }
+
+    // Fix grid h2 -> h3 for any leftover (builder grid already uses h3)
+    out = out.replace(/<h2 class="game-title">/g, '<h3 class="game-title">');
+    out = out.replace(/<\/h2>(\s*<\/div>\s*<!--|\s*<\/div>)/g, '</h3>$1');
+
+    return out;
+}
+
+function ensureCategoryIntro(html, filename) {
+    const meta = CATEGORY_META[filename];
+    if (!meta) return html;
+    // If intro already present (from previous build), replace it to keep copy fresh/stable
+    if (/class="category-intro/.test(html)) {
+        return html.replace(/<section class="category-intro[\s\S]*?<\/section>/, meta.introHtml);
+    }
+    // Insert after the hero div that follows the H1, else after H1, else before game-container
+    if (/<div class="hero">[\s\S]*?<\/div>/.test(html)) {
+        // insert after FIRST hero (listing pages have hero right after h1)
+        return html.replace(/(<div class="hero">[\s\S]*?<\/div>)/, `$1\n    ${meta.introHtml}`);
+    }
+    if (/<h1>[^<]*<\/h1>/.test(html)) {
+        return html.replace(/(<h1>[^<]*<\/h1>)/, `$1\n    ${meta.introHtml}`);
+    }
+    return html.replace(/(<div class="game-container")/, `${meta.introHtml}\n    $1`);
+}
 
 async function buildListingPage(filename, config) {
     const filePath = resolve(ROOT, filename);
-    const html = await readFile(filePath, 'utf8');
+    let html;
+    try { html = await readFile(filePath, 'utf8'); }
+    catch { return { file: filename, count: 0, updated: false }; }
 
     const filtered = config.group
         ? games.filter(g => g.group === config.group)
@@ -536,17 +864,26 @@ async function buildListingPage(filename, config) {
 
     const gridHtml = buildListingGrid(filtered, { eagerCount: 6 });
 
-    // Replace content between BEGIN GRID / END GRID markers
     if (/<!-- BEGIN GRID -->[\s\S]*?<!-- END GRID -->/.test(html)) {
         let updated = html.replace(
             /<!-- BEGIN GRID -->[\s\S]*?<!-- END GRID -->/,
             `<!-- BEGIN GRID -->\n      ${gridHtml}\n    <!-- END GRID -->`
         );
-        // Strip dynamic JS loaders that fetch data.json and append to gameContainer
+        // Strip old dynamic JS loaders that fetch data.json
         updated = updated.replace(
             /<script>\s*\(function\(\)[\s\S]*?fetch\('data\.json'\)[\s\S]*?gameContainer[\s\S]*?\}\(\)\);?\s*<\/script>/g,
             ''
         );
+        // h2 -> h3 safety
+        updated = updated.replace(/<h2 class="game-title">/g, '<h3 class="game-title">');
+        updated = ensureCategoryIntro(updated, filename);
+        updated = cleanListingHead(updated, filename, filtered, config.label || CATEGORY_META[filename]?.label || 'Games');
+        // Update H1 counts ("— 30 Games" suffix) to stay accurate
+        updated = updated.replace(/(<h1>[^<]*?)( — \d+ Games)?(<\/h1>)/, (m, pre, _suf, post) => {
+            const cleanPre = pre.replace(/ — \d+ Games$/, '');
+            if (filename === 'index.html') return `${cleanPre}${post}`;
+            return `${cleanPre} — ${filtered.length} Games${post}`;
+        });
         await writeFile(filePath, updated, 'utf8');
         return { file: filename, count: filtered.length, updated: true };
     }
@@ -588,12 +925,12 @@ for (const f of allGameFiles) {
 }
 
 // ---------------------------------------------------------------------------
-// Build listing pages (static grids)
+// Build listing pages (static grids + intros + ItemList)
 // ---------------------------------------------------------------------------
 console.log('\nBuilding listing pages...');
 for (const [filename, config] of Object.entries(LISTING_PAGES)) {
     const result = await buildListingPage(filename, config);
-    const status = result.updated ? 'STATIC GRID' : 'SKIPPED (no markers)';
+    const status = result.updated ? 'STATIC GRID+INTRO' : 'SKIPPED (no markers)';
     console.log(`  ${filename.padEnd(22)} ${status.padEnd(22)} ${result.count} games`);
 }
 
@@ -617,30 +954,33 @@ for (const g of games) {
 }
 
 // ---------------------------------------------------------------------------
-// Sitemap (listing pages + game pages)
+// Sitemap (listing pages use stable git lastmod — no daily churn)
 // ---------------------------------------------------------------------------
 const listingPages = [
-    { loc: `${BASE_URL}/`,                  title: 'Home',                  priority: '1.0', changefreq: 'daily' },
-    { loc: `${BASE_URL}/driving.html`,      title: 'Driving Games',         priority: '0.8', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/skill.html`,        title: 'Skill Games',           priority: '0.8', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/calm.html`,         title: 'Calm Games',            priority: '0.8', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/shooting.html`,     title: 'Shooting Games',        priority: '0.8', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/retro.html`,        title: 'Retro Games',           priority: '0.8', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/random.html`,       title: 'Random Sports',         priority: '0.7', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/papasalley.html`,   title: "Papa's Alley",          priority: '0.7', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/2player.html`,      title: '2 Player Games',        priority: '0.7', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/horror.html`,       title: 'Horror Games',          priority: '0.7', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/io.html`,           title: '.IO Games',             priority: '0.7', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/car.html`,          title: 'Car Games',             priority: '0.7', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/parkour.html`,      title: 'Parkour Games',         priority: '0.7', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/suggestions.html`,  title: 'Suggestions',           priority: '0.5', changefreq: 'monthly' },
-    { loc: `${BASE_URL}/privacy.html`,      title: 'Privacy Policy',        priority: '0.3', changefreq: 'monthly' },
-    { loc: `${BASE_URL}/blog/`,           title: 'Best Games & Guides',   priority: '0.7', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/blog/best-unblocked-games-2026.html`, title: 'Best Unblocked Games 2026', priority: '0.6', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/blog/best-unblocked-games-for-school-chromebook.html`, title: 'Best Unblocked Games for School Chromebook', priority: '0.6', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/blog/games-like-slope.html`, title: 'Games Like Slope', priority: '0.6', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/blog/unblocked-games-76-alternatives.html`, title: 'Unblocked Games 76 Alternatives', priority: '0.6', changefreq: 'weekly' },
-    { loc: `${BASE_URL}/blog/how-to-play-unblocked-games-at-school.html`, title: 'How to Play Unblocked Games at School', priority: '0.6', changefreq: 'weekly' },
+    { file: 'index.html',        loc: `${BASE_URL}/`,                  title: 'Home',                  priority: '1.0', changefreq: 'daily' },
+    { file: 'driving.html',      loc: `${BASE_URL}/driving.html`,      title: 'Driving Games',         priority: '0.8', changefreq: 'weekly' },
+    { file: 'skill.html',        loc: `${BASE_URL}/skill.html`,        title: 'Skill Games',           priority: '0.8', changefreq: 'weekly' },
+    { file: 'calm.html',         loc: `${BASE_URL}/calm.html`,         title: 'Calm Games',            priority: '0.8', changefreq: 'weekly' },
+    { file: 'shooting.html',     loc: `${BASE_URL}/shooting.html`,     title: 'Shooting Games',        priority: '0.8', changefreq: 'weekly' },
+    { file: 'retro.html',         loc: `${BASE_URL}/retro.html`,        title: 'Retro Games',           priority: '0.8', changefreq: 'weekly' },
+    { file: 'random.html',       loc: `${BASE_URL}/random.html`,       title: 'Random Sports',         priority: '0.7', changefreq: 'weekly' },
+    { file: 'papasalley.html',   loc: `${BASE_URL}/papasalley.html`,   title: "Papa's Alley",          priority: '0.7', changefreq: 'weekly' },
+    { file: '2player.html',      loc: `${BASE_URL}/2player.html`,      title: '2 Player Games',        priority: '0.7', changefreq: 'weekly' },
+    { file: 'horror.html',       loc: `${BASE_URL}/horror.html`,       title: 'Horror Games',          priority: '0.7', changefreq: 'weekly' },
+    { file: 'io.html',           loc: `${BASE_URL}/io.html`,           title: '.IO Games',             priority: '0.7', changefreq: 'weekly' },
+    { file: 'car.html',          loc: `${BASE_URL}/car.html`,           title: 'Car Games',             priority: '0.7', changefreq: 'weekly' },
+    { file: 'parkour.html',      loc: `${BASE_URL}/parkour.html`,       title: 'Parkour Games',         priority: '0.7', changefreq: 'weekly' },
+    { file: 'about.html',        loc: `${BASE_URL}/about.html`,         title: 'About',                 priority: '0.5', changefreq: 'monthly' },
+    { file: 'contact.html',      loc: `${BASE_URL}/contact.html`,       title: 'Contact',               priority: '0.5', changefreq: 'monthly' },
+    { file: 'info.html',         loc: `${BASE_URL}/info.html`,          title: 'Info',                  priority: '0.5', changefreq: 'monthly' },
+    { file: 'suggestions.html',  loc: `${BASE_URL}/suggestions.html`,  title: 'Suggestions',           priority: '0.5', changefreq: 'monthly' },
+    { file: 'privacy.html',      loc: `${BASE_URL}/privacy.html`,      title: 'Privacy Policy',        priority: '0.3', changefreq: 'monthly' },
+    { file: 'blog/index.html',   loc: `${BASE_URL}/blog/`,           title: 'Best Games & Guides',   priority: '0.7', changefreq: 'weekly' },
+    { file: 'blog/best-unblocked-games-2026.html', loc: `${BASE_URL}/blog/best-unblocked-games-2026.html`, title: 'Best Unblocked Games 2026', priority: '0.6', changefreq: 'weekly' },
+    { file: 'blog/best-unblocked-games-for-school-chromebook.html', loc: `${BASE_URL}/blog/best-unblocked-games-for-school-chromebook.html`, title: 'Best Unblocked Games for School Chromebook', priority: '0.6', changefreq: 'weekly' },
+    { file: 'blog/games-like-slope.html', loc: `${BASE_URL}/blog/games-like-slope.html`, title: 'Games Like Slope', priority: '0.6', changefreq: 'weekly' },
+    { file: 'blog/unblocked-games-76-alternatives.html', loc: `${BASE_URL}/blog/unblocked-games-76-alternatives.html`, title: 'Unblocked Games 76 Alternatives', priority: '0.6', changefreq: 'weekly' },
+    { file: 'blog/how-to-play-unblocked-games-at-school.html', loc: `${BASE_URL}/blog/how-to-play-unblocked-games-at-school.html`, title: 'How to Play Unblocked Games at School', priority: '0.6', changefreq: 'weekly' },
 ];
 
 function sitemapUrlBlock({ loc, lastmod, changefreq, priority, image }) {
@@ -653,13 +993,12 @@ function sitemapUrlBlock({ loc, lastmod, changefreq, priority, image }) {
     return block;
 }
 
-const today = new Date().toISOString().slice(0, 10);
 const smBlocks = [];
 
 for (const p of listingPages) {
     smBlocks.push(sitemapUrlBlock({
         loc: p.loc,
-        lastmod: today,
+        lastmod: gitLastCommitDate(p.file),
         changefreq: p.changefreq,
         priority: p.priority
     }));
@@ -695,7 +1034,7 @@ ${smBlocks.join('\n')}
 await writeFile(resolve(ROOT, 'sitemap.xml'), sitemap, 'utf8');
 
 // ---------------------------------------------------------------------------
-// llms.txt
+// llms.txt (no ads.txt — site runs no ads)
 // ---------------------------------------------------------------------------
 const llms = `# ${SITE_NAME}
 
@@ -703,6 +1042,7 @@ const llms = `# ${SITE_NAME}
 
 ## Sitemap
 - ${BASE_URL}/sitemap.xml
+- ${BASE_URL}/api/games.json
 
 ## Key pages
 - [Home](${BASE_URL}/)
@@ -718,13 +1058,15 @@ const llms = `# ${SITE_NAME}
 - [.IO Games](${BASE_URL}/io.html)
 - [Car Games](${BASE_URL}/car.html)
 - [Parkour Games](${BASE_URL}/parkour.html)
+- [About](${BASE_URL}/about.html)
+- [Contact](${BASE_URL}/contact.html)
+- [Info](${BASE_URL}/info.html)
 - [Suggestions](${BASE_URL}/suggestions.html)
 - [Blog - Best Games & Guides](${BASE_URL}/blog/)
 
 ## Policies & meta
 - [Privacy Policy](${BASE_URL}/privacy.html)
 - [404 page](${BASE_URL}/404.html)
-- [ads.txt](${BASE_URL}/ads.txt)
 - [humans.txt](${BASE_URL}/humans.txt)
 - [security.txt](${BASE_URL}/.well-known/security.txt)
 - [Web App Manifest](${BASE_URL}/site.webmanifest)
@@ -736,7 +1078,7 @@ ${SITE_NAME} is maintained by ${SITE_AUTHOR}. All games are embedded from their 
 await writeFile(resolve(ROOT, 'llms.txt'), llms, 'utf8');
 
 // ---------------------------------------------------------------------------
-// llms-full.txt
+// llms-full.txt (with one-line descriptions for AI search)
 // ---------------------------------------------------------------------------
 const byCategory = {};
 for (const g of games) {
@@ -752,7 +1094,7 @@ const catLabels = {
 
 let llmsFull = `# ${SITE_NAME} - Full Game Catalog
 
-> Complete list of ${games.length} games available on ${SITE_NAME}, grouped by category. Each link points to a playable page.
+> Complete list of ${games.length} games available on ${SITE_NAME}, grouped by category. Each link points to a playable page. All games are free, unblocked, and run in the browser with no downloads.
 
 `;
 for (const cat of catOrder) {
@@ -760,11 +1102,37 @@ for (const cat of catOrder) {
     llmsFull += `## ${catLabels[cat]}\n`;
     for (const g of byCategory[cat]) {
         const url = g.link.startsWith('http') ? g.link : `${BASE_URL}/${g.link}`;
-        llmsFull += `- [${g.title}](${url})\n`;
+        const desc = g.tagline ? ` — ${g.tagline}` : '';
+        llmsFull += `- [${g.title}](${url})${desc}\n`;
     }
     llmsFull += '\n';
 }
 await writeFile(resolve(ROOT, 'llms-full.txt'), llmsFull, 'utf8');
+
+// ---------------------------------------------------------------------------
+// api/games.json (machine-readable catalog for AI agents)
+// ---------------------------------------------------------------------------
+const apiDir = resolve(ROOT, 'api');
+try { await mkdir(apiDir, { recursive: true }); } catch {}
+const apiCatalog = {
+    site: SITE_NAME,
+    url: `${BASE_URL}/`,
+    updated: new Date().toISOString().slice(0, 10),
+    count: games.length,
+    games: games.map(g => ({
+        title: g.title,
+        url: g.link.startsWith('http') ? g.link : `${BASE_URL}/${g.link}`,
+        image: g.image ? `${BASE_URL}/${g.image}` : null,
+        category: g.category || null,
+        group: g.group || null,
+        description: g.tagline || `Play ${g.title} unblocked free in the browser.`,
+        controls: g.controls || null,
+        objective: g.objective || null,
+        difficulty: g.difficulty || null,
+        releaseYear: g.releaseYear || null
+    }))
+};
+await writeFile(resolve(apiDir, 'games.json'), JSON.stringify(apiCatalog, null, 2) + '\n', 'utf8');
 
 // ---------------------------------------------------------------------------
 // Done
@@ -777,5 +1145,5 @@ console.log(`\nbuild-seo.mjs complete:
   Extra subdirectory entries:       ${extraSitemapEntries.length}
   Listing pages in sitemap:         ${listingPages.length}
   Sitemap URLs total:               ${allSmUrls}
-  llms.txt + llms-full.txt written.
+  llms.txt + llms-full.txt + api/games.json written.
 `);

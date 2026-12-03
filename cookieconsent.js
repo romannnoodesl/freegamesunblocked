@@ -11,13 +11,11 @@
     // Update Google Analytics consent state based on choice.
     // NOTE: gtag('consent', 'default', ...) is set in each page's <head>
     // BEFORE gtag('config'), so Consent Mode's wait_for_update works correctly.
+    // Site runs no ads — analytics_storage only.
     function setConsent(granted) {
         if (typeof gtag === 'function') {
             gtag('consent', 'update', {
-                analytics_storage: granted ? 'granted' : 'denied',
-                ad_storage: granted ? 'granted' : 'denied',
-                ad_user_data: granted ? 'granted' : 'denied',
-                ad_personalization: granted ? 'granted' : 'denied'
+                analytics_storage: granted ? 'granted' : 'denied'
             });
         }
     }
@@ -34,7 +32,7 @@
     banner.setAttribute('aria-label', 'Cookie consent');
     banner.innerHTML =
         '<div class="cookie-text">' +
-            'We use cookies for analytics (Google Analytics) and to show personalized ads (Google AdSense). ' +
+            'We use analytics (Google Analytics) to improve the site. ' +
             'See our <a href="/privacy.html">Privacy Policy</a>.' +
         '</div>' +
         '<div class="cookie-buttons">' +
