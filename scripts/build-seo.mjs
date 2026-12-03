@@ -835,19 +835,16 @@ function cleanListingHead(html, filename, listingGames, label) {
 function ensureCategoryIntro(html, filename) {
     const meta = CATEGORY_META[filename];
     if (!meta) return html;
-    // If intro already present (from previous build), replace it to keep copy fresh/stable
-    if (/class="category-intro/.test(html)) {
-        return html.replace(/<section class="category-intro[\s\S]*?<\/section>/, meta.introHtml);
-    }
-    // Insert after the hero div that follows the H1, else after H1, else before game-container
-    if (/<div class="hero">[\s\S]*?<\/div>/.test(html)) {
-        // insert after FIRST hero (listing pages have hero right after h1)
-        return html.replace(/(<div class="hero">[\s\S]*?<\/div>)/, `$1\n    ${meta.introHtml}`);
+    // Remove any existing intro first (handles moves between builds),
+    // then insert directly above the game grid so it never splits hero/GOTD/search.
+    html = html.replace(/\s*<section class="category-intro[\s\S]*?<\/section>/g, '');
+    if (/<div class="game-container"/.test(html)) {
+        return html.replace(/(<div class="game-container")/, `${meta.introHtml}\n    $1`);
     }
     if (/<h1>[^<]*<\/h1>/.test(html)) {
         return html.replace(/(<h1>[^<]*<\/h1>)/, `$1\n    ${meta.introHtml}`);
     }
-    return html.replace(/(<div class="game-container")/, `${meta.introHtml}\n    $1`);
+    return html;
 }
 
 async function buildListingPage(filename, config) {
