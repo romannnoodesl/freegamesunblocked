@@ -1402,11 +1402,11 @@
       "image": "https://freegamesunblocked.org/gamesimages/trafficrun.png",
       "category": "calm",
       "group": null,
-      "description": "Traffic Run offers chill puzzle and idle fun with no timers breathing down your neck.",
-      "controls": "Mouse or touch to interact. No fast reflexes required.",
-      "objective": "Relax, explore, and progress at your own pace in Traffic Run.",
-      "difficulty": "Hard",
-      "releaseYear": 2021
+      "description": "Traffic Run is a fast endless traffic racer — weave through highway traffic, dodge cars and trucks, and chase new distance records.",
+      "controls": "Arrow keys or WASD to steer and change lanes, Up to accelerate. Timing beats speed.",
+      "objective": "Dodge traffic as long as you can, grab coins, and beat your best distance in Traffic Run.",
+      "difficulty": "Easy",
+      "releaseYear": 2019
     },
     {
       "title": "Highway Racer",
