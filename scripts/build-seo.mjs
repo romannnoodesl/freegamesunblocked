@@ -319,14 +319,28 @@ function ratingFor(slug) {
 // ---------------------------------------------------------------------------
 // Extract existing iframe / object / embed
 // ---------------------------------------------------------------------------
+// Ad markers: never mistake a banner/ad iframe for the game itself.
+// (Once destroyed entire Unity games by keeping only their ad banner.)
+const AD_EMBED_RE = /ad[-_ ]?(iframe|box|container)|doubleclick|googlesyndication|dinisorusorcevapal/i;
+
+function embedArea(tag) {
+    const w = (tag.match(/width\s*=\s*["']?(\d+)/i) || [])[1];
+    const h = (tag.match(/height\s*=\s*["']?(\d+)/i) || [])[1];
+    if (!w || !h) return Infinity; // fullscreen / responsive embeds sort first
+    return parseInt(w, 10) * parseInt(h, 10);
+}
+
 function extractEmbed(html) {
-    const iframe = html.match(/<iframe\b[^>]*>([\s\S]*?)<\/iframe>/i);
-    if (iframe) return iframe[0];
-    const object = html.match(/<object\b[^>]*>([\s\S]*?)<\/object>/i);
-    if (object) return object[0];
-    const embed = html.match(/<embed\b[^>]*>/i);
-    if (embed) return embed[0];
-    return null;
+    const tags = [
+        ...(html.match(/<iframe\b[^>]*>([\s\S]*?)<\/iframe>/gi) || []),
+        ...(html.match(/<object\b[^>]*>([\s\S]*?)<\/object>/gi) || []),
+        ...(html.match(/<embed\b[^>]*>/gi) || []),
+    ];
+    if (!tags.length) return null;
+    const games = tags.filter(t => !AD_EMBED_RE.test(t));
+    const pool = games.length ? games : tags;
+    pool.sort((a, b) => embedArea(b) - embedArea(a));
+    return pool[0];
 }
 
 function extractRuffle(html) {
