@@ -598,3 +598,32 @@ h1 {
 .blog-link:hover {
     background: #0056b3;
 }
+/* ===== Link-out card (games that can't be iframed, e.g. official-site only) ===== */
+.game-linkout {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 50vh;
+    background: linear-gradient(135deg, #1a1a2e, #16213e);
+    border-radius: 12px;
+    padding: 40px 20px;
+}
+
+.linkout-card {
+    max-width: 520px;
+    text-align: center;
+}
+
+.linkout-card p {
+    color: #ccc;
+    line-height: 1.6;
+}
+
+.linkout-card strong {
+    color: #fff;
+}
+
+.linkout-note {
+    font-size: 13px;
+    color: #aaa;
+}
