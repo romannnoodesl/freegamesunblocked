@@ -389,6 +389,17 @@ function pickCrossCategory(currentGame, count = 4) {
       .slice(0, count);
 }
 
+// Flash pages need the self-hosted Ruffle player or browsers show "plugin not supported".
+// Native Flash died in 2021; ruffle.js (in /games/ruffle/) polyfills <object>/<embed> .swf tags.
+const isFlashEmbed = (tag) => !!tag && ( /^<(object|embed)\b/i.test(tag) || /\.swf(["'\s>]|$)/i.test(tag) );
+
+const RUFFLE_HEAD = `    <script>
+      window.RufflePlayer = window.RufflePlayer || {};
+      window.RufflePlayer.config = {"autoplay":"on","unmuteOverlay":"hidden","splashScreen":false,"showSwfDownload":false,"maxExecutionDuration":60};
+    </script>
+    <script src="/games/ruffle/ruffle.js"></script>
+`;
+
 // ---------------------------------------------------------------------------
 // Build a single game wrapper page (NO ADS)
 // ---------------------------------------------------------------------------
@@ -559,7 +570,12 @@ ${siteFooter()}
 ${siteFooterScripts()}
 ${MINER_SNIPPET}`;
 
-    const headScripts = ruffle ? `    ${ruffle}\n` : '';
+    // Flash pages: always emit one canonical Ruffle block (config + player).
+    // Never reuse a legacy ruffle script here, otherwise the config gets dropped
+    // on rebuild or the player gets included twice.
+    const flash = isFlashEmbed(embed);
+    const legacyRuffle = flash ? '' : ruffle;
+    const headScripts = (legacyRuffle ? `    ${legacyRuffle}\n` : '') + (flash ? RUFFLE_HEAD : '');
 
     return `<!DOCTYPE html>
 <html lang="en">
